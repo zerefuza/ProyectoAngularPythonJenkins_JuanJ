@@ -20,13 +20,11 @@ Ese paso crea un par de claves SSH para que Jenkins pueda desplegar la aplicaci�
 
 - La clave privada (keys/id_ed25519) se pega después en Jenkins como credencial ssh-deploy. 
 
-3. Arranca todo: `docker compose up -d --build`
+2. Arranca todo: `docker compose up -d --build`
 
-4. Contraseña inicial del administrador de Jenkins: `docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword`.
+3. Contraseña inicial del administrador de Jenkins: `docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword`.
 
-   Entra en la interfaz web de Jenkins y continúa el asistente (instalar los plugins sugeridos).
-
-
+4. Entra en la interfaz web de Jenkins y continúa el asistente (instalar los plugins sugeridos).
 
 ## Desarrollo local
 
