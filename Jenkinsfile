@@ -1,6 +1,6 @@
 // Función auxiliar para detectar si la rama actual es main (Multibranch o SCM clásico)
 def esMain() {
-    def rama = env.BRANCH_NAME ?: env.GIT_BRANCH ?: '' 
+    def rama = env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''
     return rama in ['main', 'origin/main'] // Devuelve true solo si la rama coincide con main o origin/main
 }
 
@@ -11,7 +11,7 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
         PY_HOST  = 'deploy@srv-python' // Usuario y host SSH del servidor de backend
         WEB_HOST = 'deploy@srv-angular' // Usuario y host SSH del servidor de frontend
         PY_DIR   = '/opt/miapp-backend' // Directorio destino del backend en el servidor
-        WEB_DIR  = '' // Variable definida pero no utilizada en el archivo actual
+        WEB_DIR  = '/var/www/miapp' // Directorio destino del frontend en el servidor
         SSH_OPTS = '-o StrictHostKeyChecking=no' // Evita pedir confirmación manual de huella SSH
     }
 
@@ -24,9 +24,11 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
             steps {
                 dir('backend') { // Entra en la carpeta backend
                     sh '''
-                      python3 -m venv venv // Crea un entorno virtual llamado venv
-                      . venv/bin/activate // Activa el entorno virtual en la sesión del shell
-                      pip install -q -r requirements.txt pytest flake8 // Instala dependencias de la app más pytest y flake8
+                      set -eu
+                      pwd
+                      python3 -m venv venv # Crea un entorno virtual llamado venv
+                      . venv/bin/activate # Activa el entorno virtual en la sesión del shell
+                      pip install -q -r requirements.txt pytest flake8 # Instala dependencias de la app más pytest y flake8
                     '''
                 }
             }
@@ -35,7 +37,11 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
         stage('Backend: lint') { // Revisa calidad y estilo del código Python
             steps {
                 dir('backend') { // Trabaja dentro de backend
-                    sh '. venv/bin/activate && flake8 app.py tests --max-line-length=120' // Ejecuta flake8 con límite de 120 caracteres por línea
+                    sh '''
+                      set -eu
+                      . venv/bin/activate
+                      flake8 app.py tests --max-line-length=120 # Ejecuta flake8 con límite de 120 caracteres por línea
+                    '''
                 }
             }
         }
@@ -43,7 +49,11 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
         stage('Backend: tests') { // Ejecuta los tests unitarios/de integración del backend
             steps {
                 dir('backend') { // Trabaja dentro de backend
-                    sh '. venv/bin/activate && pytest --junitxml=report.xml' // Corre pytest y guarda resultados en XML formato JUnit
+                    sh '''
+                      set -eu
+                      . venv/bin/activate
+                      pytest --junitxml=report.xml # Corre pytest y guarda resultados en XML formato JUnit
+                    '''
                 }
             }
             post { always { junit 'backend/report.xml' } } // Publica siempre el informe JUnit en Jenkins (pase o falle el test)
@@ -52,21 +62,34 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
         stage('Frontend: dependencias') { // Instala las dependencias de Angular
             steps {
                 // Con package-lock.json commiteado, cambiar por: npm ci
-                dir('frontend') { sh 'npm install --no-audit --no-fund' } // Instala paquetes npm sin auditoría ni mensajes de financiación
+                dir('frontend') {
+                    sh '''
+                      set -eu
+                      npm install --no-audit --no-fund # Instala paquetes npm sin auditoría ni mensajes de financiación
+                    '''
+                }
             }
         }
 
         stage('Frontend: tests') { // Ejecuta los tests del frontend
             steps {
                 dir('frontend') {
-                    sh 'npx ng test --watch=false --browsers=ChromeHeadlessCI' // Lanza pruebas de Angular una vez en Chrome sin interfaz gráfica
+                    sh '''
+                      set -eu
+                      npx ng test --watch=false --browsers=ChromeHeadlessCI # Lanza pruebas de Angular una vez en Chrome sin interfaz gráfica
+                    '''
                 }
             }
         }
 
         stage('Frontend: build') { // Compila el frontend para producción
             steps {
-                dir('frontend') { sh 'npx ng build --configuration production' } // Genera los archivos optimizados de producción en dist/
+                dir('frontend') {
+                    sh '''
+                      set -eu
+                      npx ng build --configuration production # Genera los archivos optimizados de producción en dist/
+                    '''
+                }
             }
         }
 
@@ -75,25 +98,25 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
             steps {
                 sshagent(['ssh-deploy']) { // Carga la credencial SSH 'ssh-deploy' en el agente SSH
                     sh '''
-                      set -eu // Falla si algún comando devuelve error o si hay variables sin definir
+                      set -eu # Falla si algún comando devuelve error o si hay variables sin definir
 
-                      echo "[Deploy backend] Sincronizando archivos..." // Mensaje de progreso
+                      echo "[Deploy backend] Sincronizando archivos..." # Mensaje de progreso
                       rsync -az --delete \
                         --itemize-changes \
                         --exclude venv --exclude tests --exclude __pycache__ --exclude pytest.ini --exclude report.xml \
-                        -e "ssh $SSH_OPTS" backend/ $PY_HOST:$PY_DIR/ // Sincroniza backend/ borrando en destino lo que no esté en origen, excluyendo carpetas/archivos de desarrollo y pruebas
+                        -e "ssh $SSH_OPTS" backend/ "$PY_HOST:$PY_DIR/" # Sincroniza backend/ borrando en destino lo que no esté en origen
 
-                      echo "[Deploy backend] Instalando dependencias y reiniciando el servicio..." // Mensaje de progreso
-                      ssh $SSH_OPTS $PY_HOST ' // Ejecuta comandos remotos en srv-python
-                        set -eu // Estricto también en el shell remoto
-                        cd /opt/miapp-backend && // Entra al directorio del proyecto en el servidor
-                        python3 -m venv venv && // Crea/recrea el entorno virtual remoto
-                        . venv/bin/activate && // Activa el entorno virtual remoto
-                        pip install -r requirements.txt && // Instala las dependencias del backend
-                        (sudo supervisorctl restart miapp-backend || sudo supervisorctl start miapp-backend) // Reinicia el servicio; si no está iniciado, lo arranca
-                      '
+                      echo "[Deploy backend] Instalando dependencias y reiniciando el servicio..." # Mensaje de progreso
+                      ssh $SSH_OPTS "$PY_HOST" "
+                        set -eu
+                        cd '$PY_DIR'
+                        python3 -m venv venv
+                        . venv/bin/activate
+                        pip install -r requirements.txt
+                        (sudo supervisorctl restart miapp-backend || sudo supervisorctl start miapp-backend)
+                      " # Ejecuta instalación y reinicio del servicio en el servidor remoto
 
-                      echo "[Deploy backend] Despliegue terminado." // Confirma fin del despliegue del backend
+                      echo "[Deploy backend] Despliegue terminado." # Confirma fin del despliegue del backend
                     '''
                 }
             }
@@ -104,8 +127,9 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
             steps {
                 sshagent(['ssh-deploy']) { // Usa la misma credencial SSH para conectar a srv-angular
                     sh '''
+                      set -eu
                       rsync -az --delete -e "ssh $SSH_OPTS" \
-                        frontend/dist/tareas/browser/ $WEB_HOST:/var/www/miapp / // Sincroniza la build de Angular al servidor web (revisar el espacio y '/' extra al final)
+                        frontend/dist/tareas/browser/ "$WEB_HOST:$WEB_DIR/" # Sincroniza la build de Angular al servidor web
                     '''
                 }
             }
@@ -115,9 +139,10 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
             when { expression { esMain() } } // Solo se ejecuta en rama main
             steps {
                 sh '''
-                  curl -f --retry 10 --retry-delay 2 --retry-connrefused http://srv-python:8000/api/health // Comprueba salud del backend con reintentos
-                  curl -f --retry 5  --retry-delay 2 http://srv-angular/ // Comprueba que el frontend responde con HTTP correcto
-                  curl -f --retry 5  --retry-delay 2 http://srv-angular/api/tareas // Comprueba el endpoint de tareas a través del servidor web
+                  set -eu
+                  curl -f --retry 10 --retry-delay 2 --retry-connrefused http://srv-python:8000/api/health # Comprueba salud del backend
+                  curl -f --retry 5  --retry-delay 2 http://srv-angular/ # Comprueba que el frontend responde con HTTP correcto
+                  curl -f --retry 5  --retry-delay 2 http://srv-angular/api/tareas # Comprueba el endpoint de tareas
                 '''
             }
         }
