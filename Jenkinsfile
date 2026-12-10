@@ -1,131 +1,131 @@
-// Funciona tanto en Multibranch (BRANCH_NAME) como en Pipeline desde SCM (GIT_BRANCH)
+// Función auxiliar para detectar si la rama actual es main (Multibranch o SCM clásico)
 def esMain() {
-    def rama = env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''
-    return rama in ['main', 'origin/main']
+    def rama = env.BRANCH_NAME ?: env.GIT_BRANCH ?: '' 
+    return rama in ['main', 'origin/main'] // Devuelve true solo si la rama coincide con main o origin/main
 }
 
-pipeline {
-    agent any
+pipeline { // Inicio del pipeline declarativo de Jenkins
+    agent any // Puede ejecutarse en cualquier agente/nodo disponible
 
-    environment {
-        PY_HOST  = 'deploy@srv-python'
-        WEB_HOST = 'deploy@srv-angular'
-        PY_DIR   = '/opt/miapp-backend'
-        WEB_DIR  = ''
-        SSH_OPTS = '-o StrictHostKeyChecking=no'
+    environment { // Variables de entorno disponibles en todo el pipeline
+        PY_HOST  = 'deploy@srv-python' // Usuario y host SSH del servidor de backend
+        WEB_HOST = 'deploy@srv-angular' // Usuario y host SSH del servidor de frontend
+        PY_DIR   = '/opt/miapp-backend' // Directorio destino del backend en el servidor
+        WEB_DIR  = '' // Variable definida pero no utilizada en el archivo actual
+        SSH_OPTS = '-o StrictHostKeyChecking=no' // Evita pedir confirmación manual de huella SSH
     }
 
-    stages {
-        stage('Checkout') {
-            steps { checkout scm }
+    stages { // Conjunto de etapas del pipeline
+        stage('Checkout') { // Etapa para obtener el código fuente
+            steps { checkout scm } // Descarga el repositorio configurado en el job
         }
 
-        stage('Backend: dependencias') {
+        stage('Backend: dependencias') { // Prepara el entorno de Python y sus librerías
             steps {
-                dir('backend') {
+                dir('backend') { // Entra en la carpeta backend
                     sh '''
-                      python3 -m venv venv
-                      . venv/bin/activate
-                      pip install -q -r requirements.txt pytest flake8
+                      python3 -m venv venv // Crea un entorno virtual llamado venv
+                      . venv/bin/activate // Activa el entorno virtual en la sesión del shell
+                      pip install -q -r requirements.txt pytest flake8 // Instala dependencias de la app más pytest y flake8
                     '''
                 }
             }
         }
 
-        stage('Backend: lint') {
+        stage('Backend: lint') { // Revisa calidad y estilo del código Python
             steps {
-                dir('backend') {
-                    sh '. venv/bin/activate && flake8 app.py tests --max-line-length=120'
+                dir('backend') { // Trabaja dentro de backend
+                    sh '. venv/bin/activate && flake8 app.py tests --max-line-length=120' // Ejecuta flake8 con límite de 120 caracteres por línea
                 }
             }
         }
 
-        stage('Backend: tests') {
+        stage('Backend: tests') { // Ejecuta los tests unitarios/de integración del backend
             steps {
-                dir('backend') {
-                    sh '. venv/bin/activate && pytest --junitxml=report.xml'
+                dir('backend') { // Trabaja dentro de backend
+                    sh '. venv/bin/activate && pytest --junitxml=report.xml' // Corre pytest y guarda resultados en XML formato JUnit
                 }
             }
-            post { always { junit 'backend/report.xml' } }
+            post { always { junit 'backend/report.xml' } } // Publica siempre el informe JUnit en Jenkins (pase o falle el test)
         }
 
-        stage('Frontend: dependencias') {
+        stage('Frontend: dependencias') { // Instala las dependencias de Angular
             steps {
                 // Con package-lock.json commiteado, cambiar por: npm ci
-                dir('frontend') { sh 'npm install --no-audit --no-fund' }
+                dir('frontend') { sh 'npm install --no-audit --no-fund' } // Instala paquetes npm sin auditoría ni mensajes de financiación
             }
         }
 
-        stage('Frontend: tests') {
+        stage('Frontend: tests') { // Ejecuta los tests del frontend
             steps {
                 dir('frontend') {
-                    sh 'npx ng test --watch=false --browsers=ChromeHeadlessCI'
+                    sh 'npx ng test --watch=false --browsers=ChromeHeadlessCI' // Lanza pruebas de Angular una vez en Chrome sin interfaz gráfica
                 }
             }
         }
 
-        stage('Frontend: build') {
+        stage('Frontend: build') { // Compila el frontend para producción
             steps {
-                dir('frontend') { sh 'npx ng build --configuration production' }
+                dir('frontend') { sh 'npx ng build --configuration production' } // Genera los archivos optimizados de producción en dist/
             }
         }
 
-        stage('Deploy backend') {
-            when { expression { esMain() } }
+        stage('Deploy backend') { // Despliega el backend al servidor remoto
+            when { expression { esMain() } } // Solo se ejecuta si esMain() devuelve true
             steps {
-                sshagent(['ssh-deploy']) {
+                sshagent(['ssh-deploy']) { // Carga la credencial SSH 'ssh-deploy' en el agente SSH
                     sh '''
-                      set -eu
+                      set -eu // Falla si algún comando devuelve error o si hay variables sin definir
 
-                      echo "[Deploy backend] Sincronizando archivos..."
+                      echo "[Deploy backend] Sincronizando archivos..." // Mensaje de progreso
                       rsync -az --delete \
                         --itemize-changes \
                         --exclude venv --exclude tests --exclude __pycache__ --exclude pytest.ini --exclude report.xml \
-                        -e "ssh $SSH_OPTS" backend/ $PY_HOST:$PY_DIR/
+                        -e "ssh $SSH_OPTS" backend/ $PY_HOST:$PY_DIR/ // Sincroniza backend/ borrando en destino lo que no esté en origen, excluyendo carpetas/archivos de desarrollo y pruebas
 
-                      echo "[Deploy backend] Instalando dependencias y reiniciando el servicio..."
-                      ssh $SSH_OPTS $PY_HOST '
-                        set -eu
-                        cd /opt/miapp-backend &&
-                        python3 -m venv venv &&
-                        . venv/bin/activate &&
-                        pip install -r requirements.txt &&
-                        (sudo supervisorctl restart miapp-backend || sudo supervisorctl start miapp-backend)
+                      echo "[Deploy backend] Instalando dependencias y reiniciando el servicio..." // Mensaje de progreso
+                      ssh $SSH_OPTS $PY_HOST ' // Ejecuta comandos remotos en srv-python
+                        set -eu // Estricto también en el shell remoto
+                        cd /opt/miapp-backend && // Entra al directorio del proyecto en el servidor
+                        python3 -m venv venv && // Crea/recrea el entorno virtual remoto
+                        . venv/bin/activate && // Activa el entorno virtual remoto
+                        pip install -r requirements.txt && // Instala las dependencias del backend
+                        (sudo supervisorctl restart miapp-backend || sudo supervisorctl start miapp-backend) // Reinicia el servicio; si no está iniciado, lo arranca
                       '
 
-                      echo "[Deploy backend] Despliegue terminado."
+                      echo "[Deploy backend] Despliegue terminado." // Confirma fin del despliegue del backend
                     '''
                 }
             }
         }
 
-        stage('Deploy frontend') {
-            when { expression { esMain() } }
+        stage('Deploy frontend') { // Despliega los archivos estáticos compilados de Angular
+            when { expression { esMain() } } // Solo se ejecuta en rama main
             steps {
-                sshagent(['ssh-deploy']) {
+                sshagent(['ssh-deploy']) { // Usa la misma credencial SSH para conectar a srv-angular
                     sh '''
                       rsync -az --delete -e "ssh $SSH_OPTS" \
-                        frontend/dist/tareas/browser/ $WEB_HOST:/var/www/miapp /
+                        frontend/dist/tareas/browser/ $WEB_HOST:/var/www/miapp / // Sincroniza la build de Angular al servidor web (revisar el espacio y '/' extra al final)
                     '''
                 }
             }
         }
 
-        stage('Smoke test') {
-            when { expression { esMain() } }
+        stage('Smoke test') { // Pruebas rápidas de humo tras el despliegue
+            when { expression { esMain() } } // Solo se ejecuta en rama main
             steps {
                 sh '''
-                  curl -f --retry 10 --retry-delay 2 --retry-connrefused http://srv-python:8000/api/health
-                  curl -f --retry 5  --retry-delay 2 http://srv-angular/
-                  curl -f --retry 5  --retry-delay 2 http://srv-angular/api/tareas
+                  curl -f --retry 10 --retry-delay 2 --retry-connrefused http://srv-python:8000/api/health // Comprueba salud del backend con reintentos
+                  curl -f --retry 5  --retry-delay 2 http://srv-angular/ // Comprueba que el frontend responde con HTTP correcto
+                  curl -f --retry 5  --retry-delay 2 http://srv-angular/api/tareas // Comprueba el endpoint de tareas a través del servidor web
                 '''
             }
         }
     }
 
-    post {
-        success { echo 'Despliegue correcto' }
-        failure { echo 'El pipeline ha fallado' }
-        // Ampliación para los alumnos: enviar aquí una notificación (mail, Slack, Discord...)
+    post { // Acciones al finalizar todo el pipeline
+        success { echo 'Despliegue correcto' } // Mensaje si todas las etapas terminan bien
+        failure { echo 'El pipeline ha fallado' } // Mensaje si ocurre algún fallo
+        // Ampliación para los alumnos: enviar aquí una notificación (mail, Slack, Discord...) // Espacio reservado para alertas
     }
 }
