@@ -146,11 +146,28 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
                 '''
             }
         }
+
+        stage('Verificar despliegue') {
+            steps {
+                echo 'Iniciando verificación automática de los servicios...'
+                // Reintenta porque el servicio puede tardar unos segundos en arrancar
+                // 1. Comprobar que el backend (Python) responde directamente
+                retry(5) {
+                    sh 'sleep 3 && curl -fsS http://srv-python:8000/api/health'
+                }
+                // 2. Comprobar que Nginx sirve el frontend (Angular)
+                retry(5) {
+                    sh 'sleep 3 && curl -fsS http://srv-angular/api/tareas'
+                }
+            }
+        }
     }
+
 
     post { // Acciones al finalizar todo el pipeline
         success { echo 'Despliegue correcto' } // Mensaje si todas las etapas terminan bien
         failure { echo 'El pipeline ha fallado' } // Mensaje si ocurre algún fallo
-        // Ampliación para los alumnos: enviar aquí una notificación (mail, Slack, Discord...) // Espacio reservado para alertas
     }
+
+
 }
