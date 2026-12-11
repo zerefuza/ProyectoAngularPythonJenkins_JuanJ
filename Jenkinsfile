@@ -147,6 +147,14 @@ pipeline { // Inicio del pipeline
             }
         }
 
+        stage('Mostrar Info del Build') { //muestra las variables BUILD_NUMBER y JOB_NAME
+            steps {
+                echo '---Mostrando variables del jenkins---'
+                echo "Número de Build: ${env.BUILD_NUMBER}"
+                echo "Nombre del Job: ${env.JOB_NAME}"
+            }
+        }
+
         stage('Verificar despliegue') { // Etapa final para comprobar que los servicios están activos y respondiendo tras el despliegue
             steps {
                 echo 'Iniciando verificación automática de los servicios...'
