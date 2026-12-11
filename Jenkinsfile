@@ -7,17 +7,39 @@ def esMain() {
 pipeline { // Inicio del pipeline
     agent any // Puede ejecutarse en cualquier agente/nodo disponible
 
+    // Definición de parámetros del job --E2-p1--
+    parameters {
+        choice( //El tipo del paremetro. tipo choice que permite elegir entre varios valores 
+            name: 'ENTORNO', //nombre del parametro 
+            choices: ['desarrollo', 'producción'], //posibles valores
+            description: 'Selecciona el entorno de despliegue' 
+        )
+        booleanParam( //El tipo del paremetro. tipo booleanParam solo puede ser TRUE o FALSE
+            name: 'EJECUTAR_TEST', 
+            defaultValue: true, //valor por defecto TRUE
+            description: 'Marca esta casilla para ejecutar los tests'
+        )
+    }
+
     environment { // Variables de entorno disponibles en todo el pipeline
         PY_HOST  = 'deploy@srv-python' // Usuario y host SSH del servidor de backend
         WEB_HOST = 'deploy@srv-angular' // Usuario y host SSH del servidor de frontend
         PY_DIR   = '/opt/miapp-backend' // Directorio destino del backend en el servidor
-        WEB_DIR  = '/var/www/miapp' // Directorio destino del frontend en el servidor
+        WEB_DIR  = '/var/www/miapp' // Directorio destino del frontend en el servidor --E1-p1--
         SSH_OPTS = '-o StrictHostKeyChecking=no' // Evita pedir confirmación manual de huella SSH
     }
 
     stages { // Conjunto de etapas del pipeline
         stage('Checkout') { // Etapa para obtener el código fuente
             steps { checkout scm } // Descarga el repositorio configurado en el job
+        }
+
+        // Mostrar los valores de los parametros en los logs --E2-p2--
+        stage('Mostrar Parámetros') {
+            steps {
+                echo "Entorno seleccionado: ${params.ENTORNO}"
+                echo "¿Ejecutar tests?: ${params.EJECUTAR_TEST}"
+            }
         }
 
         stage('Backend: dependencias') { // Prepara el entorno de Python y sus librerías
@@ -48,6 +70,9 @@ pipeline { // Inicio del pipeline
         }
 
         stage('Backend: tests') { // Ejecuta los tests unitarios de integración del backend
+            when { //Ejecuta solo si el parametro EJECUTAR_TEST esta en TRUE. --E2-p3--
+                expression { return params.EJECUTAR_TEST }
+            }
             steps {
                 dir('backend') { 
                     sh '''
@@ -72,6 +97,9 @@ pipeline { // Inicio del pipeline
         }
 
         stage('Frontend: tests') { // Ejecuta los tests del frontend
+            when { //Ejecuta solo si el parametro EJECUTAR_TEST esta en TRUE. --E2-p3--
+                expression { return params.EJECUTAR_TEST }
+            }
             steps {
                 dir('frontend') {
                     sh '''
@@ -129,14 +157,17 @@ pipeline { // Inicio del pipeline
                     sh '''
                       set -eu
                       rsync -az --delete -e "ssh $SSH_OPTS" \
-                        frontend/dist/tareas/browser/ "$WEB_HOST:$WEB_DIR/" # Sincroniza la build de Angular al servidor web utilizando las varibales definidas al principio.
+                        frontend/dist/tareas/browser/ "$WEB_HOST:$WEB_DIR/" # Sincroniza la build de Angular al servidor web utilizando las varibales definidas al principio. --E1-p2--
                     '''
                 }
             }
         }
 
         stage('Smoke test') { // Pruebas rápidas de humo tras el despliegue
-            when { expression { esMain() } } // Solo se ejecuta en rama main
+            when {
+                expression { esMain() } // Solo se ejecuta en rama main
+                expression { return params.EJECUTAR_TEST } //Ejecuta solo si el parametro EJECUTAR_TEST esta en TRUE. --E2-p3--
+            } 
             steps {
                 sh '''
                   set -eu
@@ -147,7 +178,7 @@ pipeline { // Inicio del pipeline
             }
         }
 
-        stage('Mostrar Info del Build') { //muestra las variables BUILD_NUMBER y JOB_NAME
+        stage('Mostrar Info del Build') { //muestra las variables BUILD_NUMBER y JOB_NAME --E1-p3--
             steps {
                 echo '---Mostrando variables del jenkins---'
                 echo "Número de Build: ${env.BUILD_NUMBER}"
