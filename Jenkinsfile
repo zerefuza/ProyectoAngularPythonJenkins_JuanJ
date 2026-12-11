@@ -1,10 +1,10 @@
-// Función auxiliar para detectar si la rama actual es main (Multibranch o SCM clásico)
+// Función auxiliar para detectar si la rama actual es main
 def esMain() {
     def rama = env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''
     return rama in ['main', 'origin/main'] // Devuelve true solo si la rama coincide con main o origin/main
 }
 
-pipeline { // Inicio del pipeline declarativo de Jenkins
+pipeline { // Inicio del pipeline
     agent any // Puede ejecutarse en cualquier agente/nodo disponible
 
     environment { // Variables de entorno disponibles en todo el pipeline
@@ -23,12 +23,13 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
         stage('Backend: dependencias') { // Prepara el entorno de Python y sus librerías
             steps {
                 dir('backend') { // Entra en la carpeta backend
-                    sh '''
-                      set -eu
+                // Ejecuta un bloque de comandos de terminal (shell)
+                    sh ''' 
+                      set -eu # Detiene el script inmediatamente si hay un error (-e) o variable no definida (-u)
                       pwd
                       python3 -m venv venv # Crea un entorno virtual llamado venv
                       . venv/bin/activate # Activa el entorno virtual en la sesión del shell
-                      pip install -q -r requirements.txt pytest flake8 # Instala dependencias de la app más pytest y flake8
+                      pip install -q -r requirements.txt pytest flake8 # Instala dependencias de la app (requirements.txt que tiene gracias al dockerfile), pytest y flake8
                     '''
                 }
             }
@@ -36,19 +37,19 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
 
         stage('Backend: lint') { // Revisa calidad y estilo del código Python
             steps {
-                dir('backend') { // Trabaja dentro de backend
+                dir('backend') { 
                     sh '''
-                      set -eu
-                      . venv/bin/activate
-                      flake8 app.py tests --max-line-length=120 # Ejecuta flake8 con límite de 120 caracteres por línea
+                      set -eu 
+                      . venv/bin/activate 
+                      flake8 app.py tests --max-line-length=120 # Ejecuta flake8 con límite de 120 caracteres por línea (flake es un validador de codigo python, devuelve un error si encuentra alguna parte de codigo no valida para las normas de python)
                     '''
                 }
             }
         }
 
-        stage('Backend: tests') { // Ejecuta los tests unitarios/de integración del backend
+        stage('Backend: tests') { // Ejecuta los tests unitarios de integración del backend
             steps {
-                dir('backend') { // Trabaja dentro de backend
+                dir('backend') { 
                     sh '''
                       set -eu
                       . venv/bin/activate
@@ -61,8 +62,7 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
 
         stage('Frontend: dependencias') { // Instala las dependencias de Angular
             steps {
-                // Con package-lock.json commiteado, cambiar por: npm ci
-                dir('frontend') {
+                dir('frontend') { // Trabaja dentro de frontend
                     sh '''
                       set -eu
                       npm install --no-audit --no-fund # Instala paquetes npm sin auditoría ni mensajes de financiación
@@ -104,13 +104,13 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
                       rsync -az --delete \
                         --itemize-changes \
                         --exclude venv --exclude tests --exclude __pycache__ --exclude pytest.ini --exclude report.xml \
-                        -e "ssh $SSH_OPTS" backend/ "$PY_HOST:$PY_DIR/" # Sincroniza backend/ borrando en destino lo que no esté en origen
+                        -e "ssh $SSH_OPTS" backend/ "$PY_HOST:$PY_DIR/" # Sincroniza la carpeta backend/ desde el contenedor backer hasya la carpeta destino. estas son variables que se definen al principio
 
                       echo "[Deploy backend] Instalando dependencias y reiniciando el servicio..." # Mensaje de progreso
                       ssh $SSH_OPTS "$PY_HOST" "
                         set -eu
-                        cd '$PY_DIR'
-                        python3 -m venv venv
+                        cd '$PY_DIR' # Se cambia al directorio de backed del destino, utiliza variable definida al principio
+                        python3 -m venv venv # Crea un entorno virtual aislado llamado 'venv' para instalar las dependencias del proyecto sin afectar al Python del sistema
                         . venv/bin/activate
                         pip install -r requirements.txt
                         (sudo supervisorctl restart miapp-backend || sudo supervisorctl start miapp-backend)
@@ -129,7 +129,7 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
                     sh '''
                       set -eu
                       rsync -az --delete -e "ssh $SSH_OPTS" \
-                        frontend/dist/tareas/browser/ "$WEB_HOST:$WEB_DIR/" # Sincroniza la build de Angular al servidor web
+                        frontend/dist/tareas/browser/ "$WEB_HOST:$WEB_DIR/" # Sincroniza la build de Angular al servidor web utilizando las varibales definidas al principio.
                     '''
                 }
             }
@@ -147,13 +147,13 @@ pipeline { // Inicio del pipeline declarativo de Jenkins
             }
         }
 
-        stage('Verificar despliegue') {
+        stage('Verificar despliegue') { // Etapa final para comprobar que los servicios están activos y respondiendo tras el despliegue
             steps {
                 echo 'Iniciando verificación automática de los servicios...'
                 // Reintenta porque el servicio puede tardar unos segundos en arrancar
                 // 1. Comprobar que el backend (Python) responde directamente
-                retry(5) {
-                    sh 'sleep 3 && curl -fsS http://srv-python:8000/api/health'
+                retry(5) { // Si el comando interno falla, Jenkins lo reintenta un máximo de 5 veces antes de marcar error
+                    sh 'sleep 3 && curl -fsS http://srv-python:8000/api/health' // Espera 3s y consulta el estado del backend
                 }
                 // 2. Comprobar que Nginx sirve el frontend (Angular)
                 retry(5) {
